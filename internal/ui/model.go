@@ -340,6 +340,9 @@ func (m *Model) updateAdd(k string) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+func (m *Model) inputActive() bool { return m.adding }
+func (m *Model) inputText() string { return m.addInput }
+
 func (m *Model) startAdd() {
 	m.adding = true
 	m.addInput = ""
