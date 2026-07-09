@@ -60,6 +60,75 @@ func cmdDeleteTask(client *todoist.Client, conn *sql.DB, taskID string) tea.Cmd 
 	}
 }
 
+func cmdEditContent(client *todoist.Client, conn *sql.DB, taskID, content string) tea.Cmd {
+	return func() tea.Msg {
+		ctx := context.Background()
+		if client == nil {
+			return mutationFailedMsg{err: fmt.Errorf("not authenticated"), taskID: taskID}
+		}
+		if _, err := client.UpdateTask(ctx, taskID, todoist.UpdateTaskRequest{Content: content}); err != nil {
+			return mutationFailedMsg{err: err, taskID: taskID}
+		}
+		conn.ExecContext(ctx, `UPDATE tasks SET content=? WHERE id=?`, content, taskID)
+		return mutationDoneMsg{}
+	}
+}
+
+func cmdSetPriority(client *todoist.Client, conn *sql.DB, taskID string, priority int) tea.Cmd {
+	return func() tea.Msg {
+		ctx := context.Background()
+		if client == nil {
+			return mutationFailedMsg{err: fmt.Errorf("not authenticated"), taskID: taskID}
+		}
+		if _, err := client.UpdateTask(ctx, taskID, todoist.UpdateTaskRequest{Priority: priority}); err != nil {
+			return mutationFailedMsg{err: err, taskID: taskID}
+		}
+		conn.ExecContext(ctx, `UPDATE tasks SET priority=? WHERE id=?`, priority, taskID)
+		return mutationDoneMsg{}
+	}
+}
+
+func cmdSetDue(client *todoist.Client, conn *sql.DB, taskID, dueString string) tea.Cmd {
+	return func() tea.Msg {
+		ctx := context.Background()
+		if client == nil {
+			return mutationFailedMsg{err: fmt.Errorf("not authenticated"), taskID: taskID}
+		}
+		if dueString == "" {
+			// omitempty would drop due_string:"", so use the fields variant
+			if _, err := client.UpdateTaskFields(ctx, taskID, map[string]any{"due_string": ""}); err != nil {
+				return mutationFailedMsg{err: err, taskID: taskID}
+			}
+			conn.ExecContext(ctx,
+				`UPDATE tasks SET due_date=NULL, due_datetime=NULL, due_string=NULL, due_is_recurring=0 WHERE id=?`,
+				taskID)
+			return mutationDoneMsg{}
+		}
+		task, err := client.UpdateTask(ctx, taskID, todoist.UpdateTaskRequest{DueString: dueString})
+		if err != nil {
+			return mutationFailedMsg{err: err, taskID: taskID}
+		}
+		var dueDate, dueDatetime, dueStr *string
+		recurring := 0
+		if task.Due != nil {
+			dueDate = &task.Due.Date
+			if task.Due.Datetime != "" {
+				dueDatetime = &task.Due.Datetime
+			}
+			if task.Due.String != "" {
+				dueStr = &task.Due.String
+			}
+			if task.Due.IsRecurring {
+				recurring = 1
+			}
+		}
+		conn.ExecContext(ctx,
+			`UPDATE tasks SET due_date=?, due_datetime=?, due_string=?, due_is_recurring=? WHERE id=?`,
+			dueDate, dueDatetime, dueStr, recurring, taskID)
+		return mutationDoneMsg{}
+	}
+}
+
 func cmdCreateTask(client *todoist.Client, conn *sql.DB, content, projectID string) tea.Cmd {
 	return func() tea.Msg {
 		if client == nil {

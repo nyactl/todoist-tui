@@ -16,6 +16,23 @@ import (
 	"github.com/nyactl/todoist-tui/internal/todoist"
 )
 
+// inputMode selects what the inline status-bar input edits.
+type inputMode int
+
+const (
+	inputNone inputMode = iota
+	inputAdd
+	inputEdit
+	inputDue
+)
+
+type inputState struct {
+	mode      inputMode
+	text      string
+	taskID    string // edit / due target
+	projectID string // add target
+}
+
 // focusedPane identifies which pane has keyboard focus.
 type focusedPane int
 
@@ -65,10 +82,8 @@ type Model struct {
 	pending    []*pendingAction
 	pendingSeq int64
 
-	// add-task input
-	adding       bool
-	addInput     string
-	addProjectID string
+	// inline input (add / edit / due)
+	input inputState
 
 	status  string
 	syncing bool
@@ -167,9 +182,9 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, m.flushAndQuit()
 	}
 
-	// add-task input captures all keys
-	if m.adding {
-		return m.updateAdd(k)
+	// inline input captures all keys
+	if m.input.mode != inputNone {
+		return m.updateInput(k)
 	}
 
 	// nav search captures printable keys — global keys must not fire
@@ -298,6 +313,21 @@ func (m *Model) updateList(k string) (tea.Model, tea.Cmd) {
 		}
 	case "a":
 		m.startAdd()
+	case "e":
+		if t := m.list.selected(); t != nil {
+			m.input = inputState{mode: inputEdit, text: t.Content, taskID: t.ID}
+		}
+	case "t":
+		if t := m.list.selected(); t != nil {
+			m.input = inputState{mode: inputDue, taskID: t.ID}
+		}
+	case "p":
+		if t := m.list.selected(); t != nil {
+			// API scale: 4=p1 urgent … 1=p4 normal; step toward urgent, wrap
+			next := t.Priority%4 + 1
+			m.status = "saving…"
+			return m, cmdSetPriority(m.client, m.conn, t.ID, next)
+		}
 	case "u":
 		return m, m.undoLast()
 	}
@@ -312,47 +342,56 @@ func (m *Model) updateDetail(k string) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m *Model) updateAdd(k string) (tea.Model, tea.Cmd) {
+func (m *Model) updateInput(k string) (tea.Model, tea.Cmd) {
 	switch k {
 	case "enter":
-		content := strings.TrimSpace(m.addInput)
-		m.adding = false
-		m.addInput = ""
-		if content == "" {
-			return m, nil
+		st := m.input
+		m.input = inputState{}
+		text := strings.TrimSpace(st.text)
+		switch st.mode {
+		case inputAdd:
+			if text == "" {
+				return m, nil
+			}
+			m.status = "adding…"
+			return m, cmdCreateTask(m.client, m.conn, text, st.projectID)
+		case inputEdit:
+			if text == "" {
+				return m, nil
+			}
+			m.status = "saving…"
+			return m, cmdEditContent(m.client, m.conn, st.taskID, text)
+		case inputDue:
+			// empty input clears the due date
+			m.status = "saving…"
+			return m, cmdSetDue(m.client, m.conn, st.taskID, text)
 		}
-		m.status = "adding…"
-		return m, cmdCreateTask(m.client, m.conn, content, m.addProjectID)
 	case "esc":
-		m.adding = false
-		m.addInput = ""
+		m.input = inputState{}
 	case "backspace":
-		if len(m.addInput) > 0 {
-			// trim one UTF-8 rune from the end
-			r := []rune(m.addInput)
-			m.addInput = string(r[:len(r)-1])
+		if len(m.input.text) > 0 {
+			r := []rune(m.input.text)
+			m.input.text = string(r[:len(r)-1])
 		}
 	default:
 		if utf8.RuneCountInString(k) == 1 {
-			m.addInput += k
+			m.input.text += k
 		}
 	}
 	return m, nil
 }
 
-func (m *Model) inputActive() bool { return m.adding }
-func (m *Model) inputText() string { return m.addInput }
+func (m *Model) inputActive() bool { return m.input.mode != inputNone }
+func (m *Model) inputText() string { return m.input.text }
 
 func (m *Model) startAdd() {
-	m.adding = true
-	m.addInput = ""
+	st := inputState{mode: inputAdd}
 	if m.nav.section == navProjects {
 		if sel := m.nav.selected(); sel != nil {
-			m.addProjectID = sel.id
+			st.projectID = sel.id
 		}
-	} else {
-		m.addProjectID = ""
 	}
+	m.input = st
 }
 
 func (m *Model) stagePending(t tasks.Task, action string) tea.Cmd {
@@ -506,8 +545,15 @@ func (m *Model) View() string {
 	// status bar
 	var statusBar string
 	switch {
-	case m.adding:
-		statusBar = styleStatusBar.Foreground(colorSelected).Render("Add: " + m.addInput + "█")
+	case m.input.mode != inputNone:
+		prompt := "Add"
+		switch m.input.mode {
+		case inputEdit:
+			prompt = "Edit"
+		case inputDue:
+			prompt = "Due (empty clears)"
+		}
+		statusBar = styleStatusBar.Foreground(colorSelected).Render(prompt + ": " + m.input.text + "█")
 	case m.status != "":
 		statusBar = styleStatusBar.Foreground(colorP1).Render(m.status)
 	default:
@@ -529,7 +575,7 @@ func (m *Model) hintLine() string {
 		}
 		return "j/k move  l/enter open  / search  1/2/3 panes  4 detail  r sync  q quit"
 	case focusList:
-		return "j/k move  x complete  d delete  a add  u undo  h/esc back  4 detail  r sync  q quit"
+		return "j/k move  x done  d del  a add  e edit  p prio  t due  u undo  h back  r sync  q quit"
 	case focusDetail:
 		return "h/esc back  q quit"
 	}

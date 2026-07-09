@@ -350,6 +350,99 @@ func TestCreateTaskFlow(t *testing.T) {
 	}
 }
 
+func TestEditContent(t *testing.T) {
+	api := newFakeAPI(t)
+	m := newTestModel(t)
+
+	m.Update(key("e"))
+	if got := m.inputText(); got != "erste Aufgabe" {
+		t.Fatalf("edit input not prefilled: %q", got)
+	}
+	m.Update(key("!"))
+	_, cmd := m.Update(key("enter"))
+	if cmd == nil {
+		t.Fatal("enter returned nil cmd")
+	}
+	if msg := cmd(); msg == nil {
+		t.Fatal("edit cmd returned nil msg")
+	} else if _, ok := msg.(mutationDoneMsg); !ok {
+		t.Fatalf("expected mutationDoneMsg, got %T: %v", msg, msg)
+	}
+	if !strings.Contains(api.body("POST /tasks/t1"), `"content":"erste Aufgabe!"`) {
+		t.Fatalf("update body = %s", api.body("POST /tasks/t1"))
+	}
+	var content string
+	m.conn.QueryRow(`SELECT content FROM tasks WHERE id='t1'`).Scan(&content)
+	if content != "erste Aufgabe!" {
+		t.Fatalf("DB content = %q", content)
+	}
+}
+
+func TestCyclePriority(t *testing.T) {
+	api := newFakeAPI(t)
+	m := newTestModel(t)
+
+	// t1 has API priority 4 (p1) — cycling wraps to 1 (p4)
+	_, cmd := m.Update(key("p"))
+	if cmd == nil {
+		t.Fatal("p returned nil cmd")
+	}
+	if _, ok := cmd().(mutationDoneMsg); !ok {
+		t.Fatal("priority update failed")
+	}
+	if !strings.Contains(api.body("POST /tasks/t1"), `"priority":1`) {
+		t.Fatalf("update body = %s", api.body("POST /tasks/t1"))
+	}
+	var prio int
+	m.conn.QueryRow(`SELECT priority FROM tasks WHERE id='t1'`).Scan(&prio)
+	if prio != 1 {
+		t.Fatalf("DB priority = %d, want 1", prio)
+	}
+}
+
+func TestSetDue(t *testing.T) {
+	api := newFakeAPI(t)
+	m := newTestModel(t)
+
+	m.Update(key("t"))
+	for _, r := range "tomorrow" {
+		m.Update(key(string(r)))
+	}
+	_, cmd := m.Update(key("enter"))
+	if _, ok := cmd().(mutationDoneMsg); !ok {
+		t.Fatal("due update failed")
+	}
+	if !strings.Contains(api.body("POST /tasks/t1"), `"due_string":"tomorrow"`) {
+		t.Fatalf("update body = %s", api.body("POST /tasks/t1"))
+	}
+	// fake API responds with due date 2026-07-10 — must land in DB
+	var due string
+	m.conn.QueryRow(`SELECT due_date FROM tasks WHERE id='t1'`).Scan(&due)
+	if due != "2026-07-10" {
+		t.Fatalf("DB due_date = %q", due)
+	}
+}
+
+func TestClearDue(t *testing.T) {
+	api := newFakeAPI(t)
+	m := newTestModel(t)
+	m.conn.Exec(`UPDATE tasks SET due_date='2026-07-01' WHERE id='t1'`)
+
+	m.Update(key("t"))
+	_, cmd := m.Update(key("enter")) // empty input clears
+	if _, ok := cmd().(mutationDoneMsg); !ok {
+		t.Fatal("due clear failed")
+	}
+	if !strings.Contains(api.body("POST /tasks/t1"), `"due_string":""`) {
+		t.Fatalf("update body = %s", api.body("POST /tasks/t1"))
+	}
+	var due *string
+	m.conn.QueryRow(`SELECT due_date FROM tasks WHERE id='t1'`).Scan(&due)
+	if due != nil {
+		t.Fatalf("DB due_date = %v, want NULL", *due)
+	}
+}
+
 func TestSelectionPreserved(t *testing.T) {
 	m := newTestModel(t)
 
