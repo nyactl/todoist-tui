@@ -8,7 +8,13 @@ import (
 	"github.com/nyactl/todoist-tui/internal/ui"
 )
 
+var version = "dev"
+
 func main() {
+	if len(os.Args) > 1 && (os.Args[1] == "--version" || os.Args[1] == "-v") {
+		fmt.Println("todoist-tui", version)
+		return
+	}
 	m, err := ui.New()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)

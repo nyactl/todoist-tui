@@ -1,0 +1,70 @@
+version: 2
+
+builds:
+  - id: todoist-tui
+    main: ./cmd/todoist-tui
+    binary: todoist-tui
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+      - darwin
+    goarch:
+      - amd64
+      - arm64
+    ldflags:
+      - -s -w -X main.version={{.Version}}
+
+archives:
+  - id: default
+    name_template: "todoist-tui_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - README.md
+
+checksum:
+  name_template: "checksums.txt"
+
+signs:
+  - cmd: cosign
+    signature: "${artifact}.sigstore.json"
+    args:
+      - sign-blob
+      - "--bundle=${signature}"
+      - "${artifact}"
+      - --yes
+    artifacts: checksum
+
+nfpms:
+  - package_name: todoist-tui
+    homepage: "https://github.com/nyactl/todoist-tui"
+    maintainer: "nyactl <noreply@github.com>"
+    description: "lazygit-style terminal UI for Todoist"
+    license: MIT
+    formats:
+      - deb
+      - rpm
+    bindir: /usr/bin
+
+brews:
+  - name: todoist-tui
+    directory: Formula
+    skip_upload: auto
+    repository:
+      owner: nyactl
+      name: homebrew-tap
+      token: "{{ .Env.TAP_GITHUB_TOKEN }}"
+    homepage: "https://github.com/nyactl/todoist-tui"
+    description: "lazygit-style terminal UI for Todoist"
+    license: "MIT"
+    install: |
+      bin.install "todoist-tui"
+    test: |
+      system "#{bin}/todoist-tui", "--version"
+
+changelog:
+  sort: asc
+  filters:
+    exclude:
+      - "^docs:"
+      - "^test:"
+      - "^chore:"
