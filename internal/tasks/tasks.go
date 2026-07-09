@@ -8,29 +8,48 @@ import (
 )
 
 type Task struct {
-	ID          string
-	Content     string
-	ProjectID   string
-	ProjectName string
-	SectionID   string
-	SectionName string
-	Priority    int
-	Order       int
-	DueDate     string
-	DueDatetime string
-	URL         string
+	ID           string
+	Content      string
+	Description  string
+	ProjectID    string
+	ProjectName  string
+	SectionID    string
+	SectionName  string
+	Priority     int
+	Order        int
+	DueDate      string
+	DueDatetime  string
+	URL          string
+	CommentCount int
 }
 
 const selectCols = `
-	SELECT t.id, t.content,
+	SELECT t.id, t.content, t.description,
 	       COALESCE(t.project_id, ''), COALESCE(p.name, ''),
 	       COALESCE(t.section_id, ''), COALESCE(s.name, ''),
 	       t.priority, t.ord,
 	       COALESCE(t.due_date, ''), COALESCE(t.due_datetime, ''),
-	       COALESCE(t.url, '')
+	       COALESCE(t.url, ''), t.comment_count
 	FROM tasks t
 	LEFT JOIN projects p ON t.project_id = p.id
 	LEFT JOIN sections s ON t.section_id = s.id`
+
+func Inbox(ctx context.Context, db *sql.DB) ([]Task, error) {
+	// Inbox project is named "Inbox" — tasks with no project also show here.
+	return query(ctx, db,
+		selectCols+`
+		WHERE t.is_completed = 0
+		  AND (t.parent_id IS NULL OR t.parent_id = '')
+		  AND (t.project_id IS NULL OR t.project_id = '' OR p.name = 'Inbox')
+		ORDER BY t.priority DESC, t.ord`)
+}
+
+func CountSubtasks(ctx context.Context, db *sql.DB, taskID string) (int, error) {
+	var n int
+	err := db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM tasks WHERE parent_id = ? AND is_completed = 0`, taskID).Scan(&n)
+	return n, err
+}
 
 func DueToday(ctx context.Context, db *sql.DB) ([]Task, error) {
 	return query(ctx, db,
@@ -209,12 +228,12 @@ func query(ctx context.Context, q *sql.DB, sql string, args ...any) ([]Task, err
 	for rows.Next() {
 		var t Task
 		if err := rows.Scan(
-			&t.ID, &t.Content,
+			&t.ID, &t.Content, &t.Description,
 			&t.ProjectID, &t.ProjectName,
 			&t.SectionID, &t.SectionName,
 			&t.Priority, &t.Order,
 			&t.DueDate, &t.DueDatetime,
-			&t.URL,
+			&t.URL, &t.CommentCount,
 		); err != nil {
 			return nil, err
 		}
