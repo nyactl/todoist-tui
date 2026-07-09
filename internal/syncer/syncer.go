@@ -45,6 +45,12 @@ func Run(ctx context.Context, client *todoist.Client, conn *sql.DB) (Result, err
 	}
 	defer tx.Rollback()
 
+	// tasks arrive in API order, not topological — a subtask may be inserted
+	// before its parent, which would violate the parent_id FK mid-transaction
+	if _, err := tx.ExecContext(ctx, `PRAGMA defer_foreign_keys = ON`); err != nil {
+		return Result{}, err
+	}
+
 	if err := upsertProjects(ctx, tx, projects); err != nil {
 		return Result{}, err
 	}

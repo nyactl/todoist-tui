@@ -74,15 +74,8 @@ func (d *detailPane) renderBody(innerW, maxLines int) string {
 		lines = lines[:maxLines]
 	}
 
-	// pad each line
 	var out []string
 	for _, l := range lines {
-		vis := 0
-		for _, r := range []rune(l) {
-			_ = r
-			vis++
-		}
-		_ = vis
 		out = append(out, "  "+l)
 	}
 	return strings.Join(out, "\n")

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -103,7 +104,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.loadCurrentTasks("")
 
 	case tasksLoadedMsg:
-		m.list.setTasks(msg.tasks, msg.title)
+		m.list.setTasks(m.withoutPending(msg.tasks), msg.title)
 		if msg.prevID != "" {
 			m.list.selectByID(msg.prevID)
 		}
@@ -162,37 +163,44 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	k := msg.String()
 
+	if k == "ctrl+c" {
+		return m, m.flushAndQuit()
+	}
+
 	// add-task input captures all keys
 	if m.adding {
 		return m.updateAdd(k)
 	}
 
-	if k == "ctrl+c" {
-		return m, m.flushAndQuit()
-	}
-	if k == "q" {
-		return m, m.flushAndQuit()
-	}
+	// nav search captures printable keys — global keys must not fire
+	inNavSearch := m.nav.inSearch &&
+		(m.focus == focusViews || m.focus == focusProjects || m.focus == focusLabels)
 
-	// global section jumps
-	switch k {
-	case "1":
-		m.setFocus(focusViews)
-		m.nav.switchSection(navViews)
-		return m, m.loadCurrentTasks("")
-	case "2":
-		m.setFocus(focusProjects)
-		m.nav.switchSection(navProjects)
-		return m, m.loadCurrentTasks("")
-	case "3":
-		m.setFocus(focusLabels)
-		m.nav.switchSection(navLabels)
-		return m, m.loadCurrentTasks("")
-	case "4":
-		m.setFocus(focusDetail)
-		return m, nil
-	case "r":
-		return m, m.cmdSync()
+	if !inNavSearch {
+		if k == "q" {
+			return m, m.flushAndQuit()
+		}
+
+		// global section jumps
+		switch k {
+		case "1":
+			m.setFocus(focusViews)
+			m.nav.switchSection(navViews)
+			return m, m.loadCurrentTasks("")
+		case "2":
+			m.setFocus(focusProjects)
+			m.nav.switchSection(navProjects)
+			return m, m.loadCurrentTasks("")
+		case "3":
+			m.setFocus(focusLabels)
+			m.nav.switchSection(navLabels)
+			return m, m.loadCurrentTasks("")
+		case "4":
+			m.setFocus(focusDetail)
+			return m, nil
+		case "r":
+			return m, m.cmdSync()
+		}
 	}
 
 	switch m.focus {
@@ -229,11 +237,12 @@ func (m *Model) updateNav(k string) (tea.Model, tea.Cmd) {
 			m.nav.moveUp()
 		case "backspace":
 			if len(m.nav.search) > 0 {
-				m.nav.search = m.nav.search[:len(m.nav.search)-1]
+				r := []rune(m.nav.search)
+				m.nav.search = string(r[:len(r)-1])
 				m.nav.cursor = 0
 			}
 		default:
-			if len(k) == 1 {
+			if utf8.RuneCountInString(k) == 1 {
 				m.nav.search += k
 				m.nav.cursor = 0
 			}
@@ -324,7 +333,7 @@ func (m *Model) updateAdd(k string) (tea.Model, tea.Cmd) {
 			m.addInput = string(r[:len(r)-1])
 		}
 	default:
-		if len(k) == 1 {
+		if utf8.RuneCountInString(k) == 1 {
 			m.addInput += k
 		}
 	}
@@ -381,6 +390,29 @@ func (m *Model) updatePendingStatus() {
 	} else {
 		m.status = fmt.Sprintf("%d pending — u to undo last", len(m.pending))
 	}
+}
+
+// withoutPending drops tasks that are staged for completion/deletion —
+// they are still in the DB until their undo window expires, but must not
+// reappear in the list on reload.
+func (m *Model) withoutPending(ts []tasks.Task) []tasks.Task {
+	if len(m.pending) == 0 {
+		return ts
+	}
+	out := make([]tasks.Task, 0, len(ts))
+	for _, t := range ts {
+		staged := false
+		for _, p := range m.pending {
+			if p.task.ID == t.ID {
+				staged = true
+				break
+			}
+		}
+		if !staged {
+			out = append(out, t)
+		}
+	}
+	return out
 }
 
 func (m *Model) selectedID() string {
